@@ -5,38 +5,50 @@ import (
 	"net/http"
 	"strconv"
 
-	// Importe o pacote model
 	"go-rest-api/internal/model"
+	"go-rest-api/internal/service" // Importe o pacote Service
 )
 
-// TaskHandler é a função principal que roteia requisições para /tasks/
-func TaskHandler(w http.ResponseWriter, r *http.Request) {
+// TaskHandler struct armazena a dependência do serviço
+type TaskHandler struct {
+	svc service.TaskService // Dependência
+}
+
+// NewTaskHandler cria e injeta a dependência do serviço
+func NewTaskHandler(s service.TaskService) *TaskHandler {
+	return &TaskHandler{svc: s}
+}
+
+// ServeHTTP faz o roteamento dentro do Handler (Implementa a interface http.Handler)
+func (h *TaskHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	switch r.Method {
 	case http.MethodGet:
+		// Se o path for /tasks/ ou /tasks, chama a lista
 		if r.URL.Path == "/tasks/" || r.URL.Path == "/tasks" {
-			listTasks(w, r)
+			h.listTasks(w, r)
 			return
 		}
-		getTaskByID(w, r)
+		h.getTaskByID(w, r)
 	case http.MethodPost:
-		createTask(w, r)
+		h.createTask(w, r)
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, "Método não permitido", http.StatusMethodNotAllowed)
 	}
 }
 
-// Implementação do GET /tasks
-func listTasks(w http.ResponseWriter, r *http.Request) {
-	if err := json.NewEncoder(w).Encode(model.Tasks); err != nil {
+// listTasks agora chama o Serviço
+func (h *TaskHandler) listTasks(w http.ResponseWriter, r *http.Request) {
+	tasks := h.svc.GetAllTasks() // Chama o serviço!
+	if err := json.NewEncoder(w).Encode(tasks); err != nil {
 		http.Error(w, "Erro ao serializar JSON", http.StatusInternalServerError)
 	}
 }
 
-// Implementação do GET /tasks/{id}
-func getTaskByID(w http.ResponseWriter, r *http.Request) {
+// getTaskByID agora chama o Serviço
+func (h *TaskHandler) getTaskByID(w http.ResponseWriter, r *http.Request) {
 	idStr := r.URL.Path[len("/tasks/"):]
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
@@ -44,19 +56,19 @@ func getTaskByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, task := range model.Tasks {
-		if task.ID == id {
-			if err := json.NewEncoder(w).Encode(task); err != nil {
-				http.Error(w, "Erro ao serializar JSON", http.StatusInternalServerError)
-			}
-			return
-		}
+	task, found := h.svc.GetTaskByID(id) // Chama o serviço!
+	if !found {
+		http.Error(w, "Tarefa não encontrada", http.StatusNotFound)
+		return
 	}
-	http.Error(w, "Tarefa não encontrada", http.StatusNotFound)
+
+	if err := json.NewEncoder(w).Encode(task); err != nil {
+		http.Error(w, "Erro ao serializar JSON", http.StatusInternalServerError)
+	}
 }
 
-// Implementação do POST /tasks
-func createTask(w http.ResponseWriter, r *http.Request) {
+// createTask agora chama o Serviço
+func (h *TaskHandler) createTask(w http.ResponseWriter, r *http.Request) {
 	var newTask model.Task
 
 	if err := json.NewDecoder(r.Body).Decode(&newTask); err != nil {
@@ -64,18 +76,21 @@ func createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Validação de Handler (input validation)
 	if newTask.Title == "" {
 		http.Error(w, "O campo 'title' é obrigatório", http.StatusBadRequest)
 		return
 	}
 
-	newTask.ID = model.NextID
-	model.NextID++
-	newTask.Completed = false
-	model.Tasks = append(model.Tasks, newTask)
+	createdTask, err := h.svc.CreateNewTask(newTask) // Chama o serviço!
+	if err != nil {
+		// Se o serviço retornar um erro de negócio
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	w.WriteHeader(http.StatusCreated)
-	if err := json.NewEncoder(w).Encode(newTask); err != nil {
+	if err := json.NewEncoder(w).Encode(createdTask); err != nil {
 		http.Error(w, "Erro ao serializar JSON", http.StatusInternalServerError)
 	}
 }
